@@ -18,6 +18,7 @@ from scene import *
 from renderer import *
 from cube import *
 from sphere import *
+from luxor.luxor import *
 
 canvas: RenderCanvas
 device: wgpu.GPUDevice
@@ -85,12 +86,21 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   for mat in (cinza, amarelo, vermelho, verde):
     shader.add_material(mat)
 
+  # luminaria: os meshes tem ~70 unidades de altura; o no pai escala para
+  # ~1,75 e apoia no chao. A escala fica fora do trf_all, que o motor anima
+  luxor = Luxor(device)
+  for mat in luxor.get_materials():
+    shader.add_material(mat)
+  luminaria = Node(None, make_trf(2.5, 0.0, -2.0, 0.025, 0.025, 0.025),
+                   nodes=[luxor.get_node()])
+
   chao = Node(None, make_trf(0.0, -0.2, 0.0, 10.0, 0.2, 10.0), [cinza], [cube])
   caixa = Node(None, make_trf(-1.2, 0.0, 0.2, ry=25.0), [amarelo], [cube])
   esfera_vermelha = Node(None, make_trf(1.4, 0.6, -0.4, 0.6, 0.6, 0.6), [vermelho], [sphere])
   esfera_verde = Node(None, make_trf(0.2, 0.3, 1.5, 0.3, 0.3, 0.3), [verde], [sphere])
 
-  root = Node(pipelines[SAMPLE_COUNT], nodes=[chao, caixa, esfera_vermelha, esfera_verde])
+  root = Node(pipelines[SAMPLE_COUNT], nodes=[chao, caixa, esfera_vermelha, esfera_verde,
+                                             luminaria])
   scene = Scene(root)
 
 
