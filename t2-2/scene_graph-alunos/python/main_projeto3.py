@@ -165,6 +165,8 @@ def on_key (event: Any) -> None:
     motor.jump_forward()    # pular para frente (so em down)
   elif event["key"] == "t":
     motor.jump_backward()   # pular para tras (so em down)
+  elif event["key"] == "p":
+    motor.pirouette()       # pirueta: salto girando 360 em Y (so em down)
   elif event["key"] == "ArrowLeft":
     motor.turn_head(15.0)   # gira a cupula em Y
   elif event["key"] == "ArrowRight":
