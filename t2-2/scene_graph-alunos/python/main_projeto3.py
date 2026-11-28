@@ -60,7 +60,9 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   arcball = camera.create_arcball()
   arcball.attach(canvas)
 
-  light = PointLight(-2.5, 4.0, 2.5, space="world")
+  # luz no espaco local do bulbo: (0,0,0) e o centro dele; o no de
+  # referencia e ligado depois que a luminaria existe (set_reference)
+  light = PointLight(0.0, 0.0, 0.0, space="local")
 
   cinza    = PhongMaterial(0.70, 0.70, 0.70)
   amarelo  = PhongMaterial(0.90, 0.65, 0.10)
@@ -87,12 +89,16 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
     shader.add_material(mat)
 
   # luminaria: os meshes tem ~70 unidades de altura; o no pai escala para
-  # ~1,75 e apoia no chao. A escala fica fora do trf_all, que o motor anima
+  # ~2,4 e apoia no chao. A escala fica fora do trf_all, que o motor anima.
+  # Posicao escolhida para pular para frente/tras (+-3,15 em z) sem bater
+  # na esfera vermelha e sem sair do chao
   luxor = Luxor(device)
   for mat in luxor.get_materials():
     shader.add_material(mat)
-  luminaria = Node(None, make_trf(2.5, 0.0, -2.0, 0.025, 0.025, 0.025),
+  luminaria = Node(None, make_trf(2.7, 0.0, -0.5, 0.035, 0.035, 0.035),
                    nodes=[luxor.get_node()])
+  # a posicao da luz passa a seguir a matriz de modelo do bulbo a cada quadro
+  light.set_reference(luxor.get_light_node())
 
   chao = Node(None, make_trf(0.0, -0.2, 0.0, 10.0, 0.2, 10.0), [cinza], [cube])
   caixa = Node(None, make_trf(-1.2, 0.0, 0.2, ry=25.0), [amarelo], [cube])
