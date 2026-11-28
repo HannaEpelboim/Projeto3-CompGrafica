@@ -55,11 +55,14 @@ BIASES = ({"depth_bias": 0, "depth_bias_slope_scale": 0.0},
           {"depth_bias": 1, "depth_bias_slope_scale": 2.0},
           {"depth_bias": 1, "depth_bias_slope_scale": 20.0})
 BIAS = 1
+PCF_RADII = (0, 1, 2, 4)      # 1x1 (um teste), 3x3, 5x5, 9x9
+pcf_index = 1
+shadows_on = True
+sm_pipelines: dict[int, Pipeline] = {}   # um pipeline de sombra para cada bias
 algorithm: Algorithm
 shader_cena: Shader
 shadow_camera: Camera3D
 shadow_fb: Framebuffer
-pipeline_sm: Pipeline
 lit_root: Node
 scene_sm: Scene
 
@@ -87,20 +90,36 @@ def update_shadow_matrix () -> None:
   mat = translate @ scale @ shadow_camera.get_proj_matrix((1, 1)) @ shadow_camera.get_view_matrix()
   shader_cena.set_value("shadow_matrix", mat)
 
+def apply_pcf () -> None:
+  # raio do filtro; -1 avisa o shader que a sombra esta desligada
+  shader_cena.set_value("pcf", float(PCF_RADII[pcf_index]) if shadows_on else -1.0)
+
+
+def shadow_label () -> str:
+  if not shadows_on:
+    return "sombra off"
+  n = 2 * PCF_RADII[pcf_index] + 1
+  return f"sombra PCF {n}x{n} bias {BIAS}"
+
+
+def reset_timing () -> None:
+  global render_ms_sum, render_frames, render_t_last
+  render_ms_sum, render_frames = 0.0, 0
+  render_t_last = time.perf_counter()
 
 def shadow_pass () -> None:
   # passada 1: desenha a cena da luz so com profundidade. O ceu nao entra
   # ficando fora do lit_root e o espelho usa o pipeline de sombra so aqui
   count = renderer.sample_count
-  lit_root.set_pipeline(pipeline_sm)
-  mirror_node.set_pipeline(pipeline_sm)
+  lit_root.set_pipeline(sm_pipelines[BIAS])
+  mirror_node.set_pipeline(sm_pipelines[BIAS])
   algorithm.render_pass(shadow_fb, scene_sm, shadow_camera)
   lit_root.set_pipeline(pipelines[count])
   mirror_node.set_pipeline(esp_pipelines[count])
 
 def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   global camera, scene, root, sky_node, mirror_node
-  global algorithm, shader_cena, shadow_camera, shadow_fb, pipeline_sm, lit_root, scene_sm
+  global algorithm, shader_cena, shadow_camera, shadow_fb, lit_root, scene_sm
 
   camera = Camera3D(4.5, 4.0, 7.0)
   camera.set_center(0.0, 0.8, 0.0)
@@ -191,8 +210,11 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
     {"array_stride": 3 * 4, "step_mode": "vertex",
      "attributes": [{"format": "float32x3", "offset": 0, "var_name": "coord"}]},
   ])
-  pipeline_sm = Pipeline(shader_sm, None, primitive={"cull_mode": "back"},
-                         depth_stencil={"format": "depth32float", **BIASES[BIAS]})
+
+  for b in range(len(BIASES)):
+    sm_pipelines[b] = Pipeline(shader_sm, None, primitive={"cull_mode": "back"},
+                               depth_stencil={"format": "depth32float", **BIASES[b]})
+
   shadow_fb = Framebuffer([], {
     "view": smap.resource, "depth_clear_value": 1.0,
     "depth_load_op": "clear", "depth_store_op": "store",
@@ -206,6 +228,7 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   shadow_camera.set_angle(60.0)
   shadow_camera.set_z_planes(2.0, 12.0)
   update_shadow_matrix()
+  apply_pcf()
 
   # lit_root: tudo que recebe e projeta sombra. O ceu fica de fora
   lit_root = Node(pipelines[SAMPLE_COUNT], apps=[shadow_set],
@@ -221,7 +244,8 @@ def draw () -> None:
   # cronometra so o passe: comeca depois da espera pela textura e
   # termina quando a GPU conclui o trabalho submetido
   t0 = time.perf_counter()
-  shadow_pass()
+  if shadows_on:
+    shadow_pass()
   renderer.render(target_texture, scene, camera)
   device.queue.on_submitted_work_done_sync()
   render_ms_sum += (time.perf_counter() - t0) * 1000.0
@@ -231,13 +255,16 @@ def draw () -> None:
   if time.perf_counter() - render_t_last >= 1.0:
     canvas.set_title(f"Projeto 3 - MSAA {renderer.sample_count}x | $fps fps"
                      f" | render {render_ms_sum / render_frames:.2f} ms"
-                     f" | {target_texture.width}x{target_texture.height}")
+                     f" | {target_texture.width}x{target_texture.height}"
+                     f" | {shadow_label()}")
     render_ms_sum, render_frames = 0.0, 0
     render_t_last = time.perf_counter()
 
 
 def on_key (event: Any) -> None:
   global render_ms_sum, render_frames, render_t_last
+  global shadows_on, pcf_index, BIAS
+
   if event["key"] == "q":
     canvas.close()
   elif event["key"] == "m":
@@ -250,6 +277,20 @@ def on_key (event: Any) -> None:
     # reinicia a media para nao misturar medidas de 1x e 4x
     render_ms_sum, render_frames = 0.0, 0
     render_t_last = time.perf_counter()
+  elif event["key"] == "s":
+    # liga/desliga a sombra (sem sombra a passada 1 nem roda)
+    shadows_on = not shadows_on
+    apply_pcf()
+    reset_timing()
+  elif event["key"] == "p":
+    # tamanho do filtro PCF: 1x1 -> 3x3 -> 5x5 -> 9x9
+    pcf_index = (pcf_index + 1) % len(PCF_RADII)
+    apply_pcf()
+    reset_timing()
+  elif event["key"] == "b":
+    # bias da passada 1: 0 -> 1 -> 2
+    BIAS = (BIAS + 1) % len(BIASES)
+    reset_timing()
 
 
 def main () -> None:

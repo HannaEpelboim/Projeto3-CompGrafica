@@ -12,7 +12,9 @@ struct Global {
   light_position: vec4<f32>,
   camera_position: vec4<f32>,
   shadow_matrix: mat4x4<f32>,   // M = B * Pl * Vl (mundo -> mapa de sombra)
+  pcf: f32,                     // raio r do filtro PCF (-1 = sombra desligada)
 }
+
 @group(0) @binding(0) var<uniform> global: Global;
 
 struct Material {
@@ -51,7 +53,24 @@ fn shadow_test (st: vec2<f32>, z: f32) -> f32 {
   return textureSampleCompareLevel(shadow_texture, shadow_sampler, st, z);
 }
 
+// PCF: media de (2r+1)^2 testes em volta de (s, t); r = 0 e um teste so
+fn pcf (st: vec2<f32>, z: f32) -> f32 {
+  let size = vec2<f32>(textureDimensions(shadow_texture));
+  let r = i32(global.pcf);
+  var sum = 0.0;
+  for (var j = -r; j <= r; j++) {
+    for (var i = -r; i <= r; i++) {
+      let offset = vec2<f32>(f32(i), f32(j)) / size;   
+      sum += shadow_test(st + offset, z);
+    }
+  }
+  return sum / f32((2 * r + 1) * (2 * r + 1));
+}
+
 fn visibility (texcoord_sm: vec4<f32>) -> f32 {
+  if (global.pcf < 0.0) {
+    return 1.0;                                      // sombra desligada
+  }
   let q = texcoord_sm.xyz / texcoord_sm.w;           
   let st = q.xy;                                     // onde ler no mapa
   let z = q.z;                                       // profundidade da luz
@@ -59,7 +78,7 @@ fn visibility (texcoord_sm: vec4<f32>) -> f32 {
   if (outside || z > 1.0) {
     return 1.0;                                      // fora do mapa iluminado
   }
-  return shadow_test(st, z);
+  return pcf(st, z);
 }
 
 @fragment
