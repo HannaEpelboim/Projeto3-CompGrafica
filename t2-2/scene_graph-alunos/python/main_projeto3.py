@@ -22,6 +22,9 @@ from skybox import *
 from texcube import *
 from sampler import *
 from textureset import *
+from algorithm import *
+from framebuffer import *
+from texdepth import *
 
 canvas: RenderCanvas
 device: wgpu.GPUDevice
@@ -45,6 +48,21 @@ sky_node: Node
 esp_pipelines: dict[int, Pipeline] = {}
 mirror_node: Node
 
+# shadow mapping
+SHADOW_DIM = 1024
+LIGHT_POS = (-2.5, 4.0, 2.5)
+BIASES = ({"depth_bias": 0, "depth_bias_slope_scale": 0.0},
+          {"depth_bias": 1, "depth_bias_slope_scale": 2.0},
+          {"depth_bias": 1, "depth_bias_slope_scale": 20.0})
+BIAS = 1
+algorithm: Algorithm
+shader_cena: Shader
+shadow_camera: Camera3D
+shadow_fb: Framebuffer
+pipeline_sm: Pipeline
+lit_root: Node
+scene_sm: Scene
+
 # Medicao do tempo de render. O FPS da janela nao serve: no macOS o compositor
 # so entrega a textura da tela a 60 Hz (get_current_texture bloqueia), mesmo sem vsync.
 render_ms_sum = 0.0
@@ -63,15 +81,33 @@ def make_trf (tx: float, ty: float, tz: float,
   return trf
 
 
+def update_shadow_matrix () -> None:
+  translate = gm.translate(gm.mat4(1.0), gm.vec3(0.5, 0.5, 0.0))
+  scale = gm.scale(gm.mat4(1.0), gm.vec3(0.5, -0.5, 1.0))
+  mat = translate @ scale @ shadow_camera.get_proj_matrix((1, 1)) @ shadow_camera.get_view_matrix()
+  shader_cena.set_value("shadow_matrix", mat)
+
+
+def shadow_pass () -> None:
+  # passada 1: desenha a cena da luz so com profundidade. O ceu nao entra
+  # ficando fora do lit_root e o espelho usa o pipeline de sombra so aqui
+  count = renderer.sample_count
+  lit_root.set_pipeline(pipeline_sm)
+  mirror_node.set_pipeline(pipeline_sm)
+  algorithm.render_pass(shadow_fb, scene_sm, shadow_camera)
+  lit_root.set_pipeline(pipelines[count])
+  mirror_node.set_pipeline(esp_pipelines[count])
+
 def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   global camera, scene, root, sky_node, mirror_node
+  global algorithm, shader_cena, shadow_camera, shadow_fb, pipeline_sm, lit_root, scene_sm
 
   camera = Camera3D(4.5, 4.0, 7.0)
   camera.set_center(0.0, 0.8, 0.0)
   arcball = camera.create_arcball()
   arcball.attach(canvas)
 
-  light = PointLight(-2.5, 4.0, 2.5, space="world")
+  light = PointLight(*LIGHT_POS, space="world")
 
   cinza    = PhongMaterial(0.70, 0.70, 0.70)
   amarelo  = PhongMaterial(0.90, 0.65, 0.10)
@@ -84,6 +120,7 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   sphere = Sphere(device)
 
   shader = Shader(device, "../shaders/ilum_frag/cena.wgsl", light=light, space="world")
+  shader_cena = shader
   shader.set_vertex_buffers([
     {"array_stride": 3 * 4, "step_mode": "vertex",
      "attributes": [{"format": "float32x3", "offset": 0, "var_name": "coord"}]},
@@ -141,9 +178,41 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   esfera_vermelha = Node(None, make_trf(1.4, 0.6, -0.4, 0.6, 0.6, 0.6), [vermelho], [sphere])
   esfera_verde = Node(None, make_trf(0.2, 0.3, 1.5, 0.3, 0.3, 0.3), [verde], [sphere])
 
-  root = Node(pipelines[SAMPLE_COUNT], nodes=[sky_node, chao, caixa, esfera_vermelha, esfera_verde, mirror_node])
-  scene = Scene(root)
+  # shadow mapping
+  smap = TexDepth(device, "shadow_texture", SHADOW_DIM, SHADOW_DIM)
+  shadow_sampler = Sampler(device, "shadow_sampler",
+                           address_mode_u="clamp-to-edge", address_mode_v="clamp-to-edge",
+                           compare="less-equal")
+  shadow_set = TextureSet([smap, shadow_sampler])
+  shader.add_texture_set(shadow_set)
 
+  shader_sm = Shader(device, "../shaders/ilum_frag/sombra.wgsl", space="world")
+  shader_sm.set_vertex_buffers([
+    {"array_stride": 3 * 4, "step_mode": "vertex",
+     "attributes": [{"format": "float32x3", "offset": 0, "var_name": "coord"}]},
+  ])
+  pipeline_sm = Pipeline(shader_sm, None, primitive={"cull_mode": "back"},
+                         depth_stencil={"format": "depth32float", **BIASES[BIAS]})
+  shadow_fb = Framebuffer([], {
+    "view": smap.resource, "depth_clear_value": 1.0,
+    "depth_load_op": "clear", "depth_store_op": "store",
+  })
+  algorithm = Algorithm(device)
+
+  # camera da luz
+  shadow_camera = Camera3D(*LIGHT_POS)
+  shadow_camera.set_center(0.0, 0.5, 0.0)
+  shadow_camera.set_up_dir(0.0, 1.0, 0.0)
+  shadow_camera.set_angle(60.0)
+  shadow_camera.set_z_planes(2.0, 12.0)
+  update_shadow_matrix()
+
+  # lit_root: tudo que recebe e projeta sombra. O ceu fica de fora
+  lit_root = Node(pipelines[SAMPLE_COUNT], apps=[shadow_set],
+                  nodes=[chao, caixa, esfera_vermelha, esfera_verde, mirror_node])
+  scene_sm = Scene(lit_root)
+  root = Node(None, nodes=[sky_node, lit_root])
+  scene = Scene(root)
 
 def draw () -> None:
   global render_ms_sum, render_frames, render_t_last
@@ -152,6 +221,7 @@ def draw () -> None:
   # cronometra so o passe: comeca depois da espera pela textura e
   # termina quando a GPU conclui o trabalho submetido
   t0 = time.perf_counter()
+  shadow_pass()
   renderer.render(target_texture, scene, camera)
   device.queue.on_submitted_work_done_sync()
   render_ms_sum += (time.perf_counter() - t0) * 1000.0
@@ -174,7 +244,7 @@ def on_key (event: Any) -> None:
     # troca a contagem no Renderer (recria as texturas) e o pipeline da raiz
     count = 1 if renderer.sample_count == 4 else 4
     renderer.sample_count = count
-    root.set_pipeline(pipelines[count])
+    lit_root.set_pipeline(pipelines[count])
     sky_node.set_pipeline(sky_pipelines[count])
     mirror_node.set_pipeline(esp_pipelines[count])
     # reinicia a media para nao misturar medidas de 1x e 4x
