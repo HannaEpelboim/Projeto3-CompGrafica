@@ -27,6 +27,10 @@ renderer: Renderer
 camera: Camera3D
 scene: Scene
 root: Node
+motor: LuxorEngine   # anima os Transforms da luminaria
+
+# instante do quadro anterior, para o dt passado a scene.update
+last_t = 0.0
 
 # amostras por pixel do passe principal (MSAA); Renderer e todos os
 # pipelines desse passe precisam usar o mesmo valor
@@ -53,7 +57,7 @@ def make_trf (tx: float, ty: float, tz: float,
 
 
 def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
-  global camera, scene, root
+  global camera, scene, root, motor
 
   camera = Camera3D(4.5, 4.0, 7.0)
   camera.set_center(0.0, 0.8, 0.0)
@@ -108,10 +112,18 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   root = Node(pipelines[SAMPLE_COUNT], nodes=[chao, caixa, esfera_vermelha, esfera_verde,
                                              luminaria])
   scene = Scene(root)
+  # a Scene chama motor.update(dt) a cada scene.update(dt)
+  motor = luxor.get_engine()
+  scene.add_engine(motor)
 
 
 def draw () -> None:
-  global render_ms_sum, render_frames, render_t_last
+  global render_ms_sum, render_frames, render_t_last, last_t
+  # avanca as animacoes pelo tempo real decorrido (fora da medicao de render)
+  t = time.perf_counter()
+  scene.update(t - last_t)
+  last_t = t
+
   target_texture = context.get_current_texture()
 
   # cronometra so o passe: comeca depois da espera pela textura e
@@ -143,10 +155,24 @@ def on_key (event: Any) -> None:
     # reinicia a media para nao misturar medidas de 1x e 4x
     render_ms_sum, render_frames = 0.0, 0
     render_t_last = time.perf_counter()
+  # luminaria: cada metodo ignora a tecla se outra animacao estiver
+  # rodando ou se a pose atual nao permitir (status "up"/"down")
+  elif event["key"] == "a":
+    motor.stand_down()      # abaixar (up -> down)
+  elif event["key"] == "l":
+    motor.stand_up()        # levantar (down -> up)
+  elif event["key"] == "f":
+    motor.jump_forward()    # pular para frente (so em down)
+  elif event["key"] == "t":
+    motor.jump_backward()   # pular para tras (so em down)
+  elif event["key"] == "ArrowLeft":
+    motor.turn_head(15.0)   # gira a cupula em Y
+  elif event["key"] == "ArrowRight":
+    motor.turn_head(-15.0)
 
 
 def main () -> None:
-  global canvas, device, context, renderer
+  global canvas, device, context, renderer, last_t
 
   # $fps e $ms sao substituidos pelo rendercanvas a cada quadro (analise de desempenho)
   canvas = RenderCanvas(size=(800, 600), title="Projeto 3 - $fps fps ($ms ms)",
@@ -161,6 +187,8 @@ def main () -> None:
                       sample_count=SAMPLE_COUNT)
 
   initialize(device, target_format)
+  # depois do carregamento dos meshes, para o primeiro dt nao ser enorme
+  last_t = time.perf_counter()
 
   canvas.add_event_handler(on_key, "key_down")
   canvas.request_draw(draw)
