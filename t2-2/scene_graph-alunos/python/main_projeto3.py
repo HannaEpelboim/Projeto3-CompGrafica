@@ -41,6 +41,10 @@ pipelines: dict[int, Pipeline] = {}
 sky_pipelines: dict[int, Pipeline] = {}
 sky_node: Node
 
+# pipeline do espelho
+esp_pipelines: dict[int, Pipeline] = {}
+mirror_node: Node
+
 # Medicao do tempo de render. O FPS da janela nao serve: no macOS o compositor
 # so entrega a textura da tela a 60 Hz (get_current_texture bloqueia), mesmo sem vsync.
 render_ms_sum = 0.0
@@ -60,7 +64,7 @@ def make_trf (tx: float, ty: float, tz: float,
 
 
 def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
-  global camera, scene, root, sky_node
+  global camera, scene, root, sky_node, mirror_node
 
   camera = Camera3D(4.5, 4.0, 7.0)
   camera.set_center(0.0, 0.8, 0.0)
@@ -113,12 +117,31 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   shader_sky.add_texture_set(env_textures)
   sky_node = Node(sky_pipelines[SAMPLE_COUNT], SkyBoxTransform(), [env_textures], [SkyBox(device)])
 
+
+  # esfera espelho
+  branco = PhongMaterial(1.0, 1.0, 1.0)
+  branco.set_shininess(128.0)
+
+  shader_esp = Shader(device, "../shaders/ilum_frag/espelho.wgsl", light=light, space="world")
+  shader_esp.set_vertex_buffers([
+    {"array_stride": 3 * 4, "step_mode": "vertex",
+     "attributes": [{"format": "float32x3", "offset": 0, "var_name": "coord"}]},
+    {"array_stride": 3 * 4, "step_mode": "vertex",
+     "attributes": [{"format": "float32x3", "offset": 0, "var_name": "normal"}]},
+  ])
+  for count in (1, 4):
+    esp_pipelines[count] = Pipeline(shader_esp, target_format, primitive={"cull_mode": "back"},
+                                    multisample={"count": count})
+  shader_esp.add_material(branco)
+  shader_esp.add_texture_set(env_textures)
+  mirror_node = Node(esp_pipelines[SAMPLE_COUNT], make_trf(-0.3, 0.7, -1.8, 0.7, 0.7, 0.7),
+                     [branco, env_textures], [sphere])
   chao = Node(None, make_trf(0.0, -0.2, 0.0, 10.0, 0.2, 10.0), [cinza], [cube])
   caixa = Node(None, make_trf(-1.2, 0.0, 0.2, ry=25.0), [amarelo], [cube])
   esfera_vermelha = Node(None, make_trf(1.4, 0.6, -0.4, 0.6, 0.6, 0.6), [vermelho], [sphere])
   esfera_verde = Node(None, make_trf(0.2, 0.3, 1.5, 0.3, 0.3, 0.3), [verde], [sphere])
 
-  root = Node(pipelines[SAMPLE_COUNT], nodes=[sky_node, chao, caixa, esfera_vermelha, esfera_verde])
+  root = Node(pipelines[SAMPLE_COUNT], nodes=[sky_node, chao, caixa, esfera_vermelha, esfera_verde, mirror_node])
   scene = Scene(root)
 
 
@@ -153,6 +176,7 @@ def on_key (event: Any) -> None:
     renderer.sample_count = count
     root.set_pipeline(pipelines[count])
     sky_node.set_pipeline(sky_pipelines[count])
+    mirror_node.set_pipeline(esp_pipelines[count])
     # reinicia a media para nao misturar medidas de 1x e 4x
     render_ms_sum, render_frames = 0.0, 0
     render_t_last = time.perf_counter()
