@@ -22,8 +22,8 @@ class Animation:
     """Advance the current Movement by dt seconds, moving to the next
     one when it finishes - looping through as many subsequent Movements
     as needed so a large dt (e.g. after a stall) is never silently
-    dropped, only fully consumed. Returns True if the whole sequence
-    completed at least once during this call (index wraps to 0)."""
+    dropped, only fully consumed. Stops when the whole sequence completes
+    (index wraps to 0), discarding any dt left over, and returns True."""
     completed = False
     while dt > 0:
       idx = (len(self.moves)-1) - self.curr if reverse else self.curr
@@ -35,4 +35,7 @@ class Animation:
       if self.curr == len(self.moves):
         self.curr = 0
         completed = True
+        # para aqui e descarta a sobra: seguir no loop recomecava o 1o
+        # Movement com ela, desviando a pose e deixando o relogio adiantado
+        break
     return completed
