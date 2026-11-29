@@ -70,6 +70,7 @@ shadow_camera: Camera3D
 shadow_fb: Framebuffer
 lit_root: Node
 scene_sm: Scene
+bulb_node: Node
 
 # Medicao do tempo de render. O FPS da janela nao serve: no macOS o compositor
 # so entrega a textura da tela a 60 Hz (get_current_texture bloqueia), mesmo sem vsync.
@@ -94,6 +95,11 @@ def update_shadow_matrix () -> None:
   scale = gm.scale(gm.mat4(1.0), gm.vec3(0.5, -0.5, 1.0))
   mat = translate @ scale @ shadow_camera.get_proj_matrix((1, 1)) @ shadow_camera.get_view_matrix()
   shader_cena.set_value("shadow_matrix", mat)
+
+def update_shadow_camera () -> None:
+  p = bulb_node.get_model_matrix() @ gm.vec4(0.0, 0.0, 0.0, 1.0)
+  shadow_camera.set_eye(p[0], p[1], p[2])
+  update_shadow_matrix()
 
 def apply_pcf () -> None:
   # raio do filtro; -1 avisa o shader que a sombra esta desligada
@@ -124,7 +130,7 @@ def shadow_pass () -> None:
 
 def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   global camera, scene, root, sky_node, mirror_node, motor
-  global algorithm, shader_cena, shadow_camera, shadow_fb, lit_root, scene_sm
+  global algorithm, shader_cena, shadow_camera, shadow_fb, lit_root, scene_sm, bulb_node
 
   camera = Camera3D(4.5, 4.0, 7.0)
   camera.set_center(0.0, 0.8, 0.0)
@@ -171,6 +177,7 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
                    nodes=[luxor.get_node()])
   # a posicao da luz passa a seguir a matriz de modelo do bulbo a cada quadro
   light.set_reference(luxor.get_light_node())
+  bulb_node = luxor.get_light_node()
 
 
     # skybox: shader proprio, sem luz, e pipeline proprio sem escrita de profundidade
@@ -244,8 +251,8 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   shadow_camera = Camera3D(*LIGHT_POS)
   shadow_camera.set_center(0.0, 0.5, 0.0)
   shadow_camera.set_up_dir(0.0, 1.0, 0.0)
-  shadow_camera.set_angle(60.0)
-  shadow_camera.set_z_planes(2.0, 12.0)
+  shadow_camera.set_angle(75.0)
+  shadow_camera.set_z_planes(1.0, 14.0)
   update_shadow_matrix()
   apply_pcf()
 
@@ -272,6 +279,7 @@ def draw () -> None:
   # termina quando a GPU conclui o trabalho submetido
   t0 = time.perf_counter()
   if shadows_on:
+    update_shadow_camera()
     shadow_pass()
   renderer.render(target_texture, scene, camera)
   device.queue.on_submitted_work_done_sync()
