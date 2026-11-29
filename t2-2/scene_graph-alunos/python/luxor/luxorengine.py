@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 
 class LuxorEngine (Engine):
   """Drives a Luxor node hierarchy's Transforms through its built-in
-  animations, implementing Engine's update(dt). Owns two Animations
-  (stand, jump), each reused in both directions via the reverse flag;
+  animations, implementing Engine's update(dt). Owns three Animations
+  (stand, jump, pirouette); stand and jump are reused in both directions via the reverse flag;
   self.status tracks the current pose and self.curr_anim the in-progress
   transition."""
 
@@ -36,6 +36,7 @@ class LuxorEngine (Engine):
     self.trf_lampada = trf_lampada
     self.create_stand_down_animation()
     self.create_jump_forward_animation()
+    self.create_pirouette_animation()
 
   def create_stand_down_animation (self) -> None:
     """Build the up<->down pose transition (self.stand_down_anim), played
@@ -181,6 +182,52 @@ class LuxorEngine (Engine):
                     )
     self.jump_forward_anim = Animation([move1,move2,move3,move4])
 
+  def create_pirouette_animation (self) -> None:
+    """Pirueta a la bailarina: agacha, salta na vertical esticando o corpo
+    enquanto gira 360 graus em Y, recolhe para o pouso e amortece. Comeca e
+    termina na pose "down" (haste1 -30, haste2 120, haste3 -120, cupula 30),
+    com altura 0 e giro total de 360, para nao acumular desvio."""
+    # 1) agachar: mesma preparacao do pulo
+    move1 = Movement(0.3)
+    move1.add_rotation(self.trf_haste1, LinearInterpolator(gm.vec3(-30.0,0.0,0.0), gm.vec3(-40.0,0.0,0.0)))
+    move1.add_rotation(self.trf_haste2, LinearInterpolator(gm.vec3(120.0,0.0,0.0), gm.vec3(150.0,0.0,0.0)))
+    move1.add_rotation(self.trf_haste3, LinearInterpolator(gm.vec3(-120.0,0.0,0.0), gm.vec3(-145.0,0.0,0.0)))
+    move1.add_rotation(self.trf_cupula, LinearInterpolator(gm.vec3(30.0,0.0,0.0), gm.vec3(60.0,0.0,0.0)))
+    # 2) impulso e subida: altura 0 -> 30 com tangentes (60, 0) = parabola,
+    #    sai rapido e chega ao topo com velocidade 0; corpo estica (pose "up")
+    #    e a base gira a primeira metade da volta
+    move2 = Movement(0.45)
+    move2.add_translation(self.trf_all, CubicInterpolator(gm.vec3(0.0,0.0,0.0), gm.vec3(0.0,60.0,0.0),
+                                                          gm.vec3(0.0,30.0,0.0), gm.vec3(0.0,0.0,0.0)))
+    move2.add_rotation(self.trf_base, LinearInterpolator(gm.vec3(0.0,0.0,0.0), gm.vec3(0.0,180.0,0.0)))
+    move2.add_rotation(self.trf_haste1, LinearInterpolator(gm.vec3(-40.0,0.0,0.0), gm.vec3(0.0,0.0,0.0)))
+    move2.add_rotation(self.trf_haste2, LinearInterpolator(gm.vec3(150.0,0.0,0.0), gm.vec3(0.0,0.0,0.0)))
+    move2.add_rotation(self.trf_haste3, LinearInterpolator(gm.vec3(-145.0,0.0,0.0), gm.vec3(0.0,0.0,0.0)))
+    move2.add_rotation(self.trf_cupula, LinearInterpolator(gm.vec3(60.0,0.0,0.0), gm.vec3(0.0,0.0,0.0)))
+    # 3) queda: altura 30 -> 0, espelho da subida (tangentes 0 e -60);
+    #    segunda metade da volta e o corpo recolhe para a pose "down"
+    move3 = Movement(0.45)
+    move3.add_translation(self.trf_all, CubicInterpolator(gm.vec3(0.0,30.0,0.0), gm.vec3(0.0,0.0,0.0),
+                                                          gm.vec3(0.0,0.0,0.0), gm.vec3(0.0,-60.0,0.0)))
+    move3.add_rotation(self.trf_base, LinearInterpolator(gm.vec3(0.0,180.0,0.0), gm.vec3(0.0,360.0,0.0)))
+    move3.add_rotation(self.trf_haste1, LinearInterpolator(gm.vec3(0.0,0.0,0.0), gm.vec3(-30.0,0.0,0.0)))
+    move3.add_rotation(self.trf_haste2, LinearInterpolator(gm.vec3(0.0,0.0,0.0), gm.vec3(120.0,0.0,0.0)))
+    move3.add_rotation(self.trf_haste3, LinearInterpolator(gm.vec3(0.0,0.0,0.0), gm.vec3(-120.0,0.0,0.0)))
+    move3.add_rotation(self.trf_cupula, LinearInterpolator(gm.vec3(0.0,0.0,0.0), gm.vec3(30.0,0.0,0.0)))
+    # 4) amortecer: ja no chao, as juntas dobram alem da pose "down"
+    move4 = Movement(0.15)
+    move4.add_rotation(self.trf_haste1, LinearInterpolator(gm.vec3(-30.0,0.0,0.0), gm.vec3(-60.0,0.0,0.0)))
+    move4.add_rotation(self.trf_haste2, LinearInterpolator(gm.vec3(120.0,0.0,0.0), gm.vec3(160.0,0.0,0.0)))
+    move4.add_rotation(self.trf_haste3, LinearInterpolator(gm.vec3(-120.0,0.0,0.0), gm.vec3(-165.0,0.0,0.0)))
+    move4.add_rotation(self.trf_cupula, LinearInterpolator(gm.vec3(30.0,0.0,0.0), gm.vec3(60.0,0.0,0.0)))
+    # 5) assentar: volta da compressao para a pose "down"
+    move5 = Movement(0.3)
+    move5.add_rotation(self.trf_haste1, LinearInterpolator(gm.vec3(-60.0,0.0,0.0), gm.vec3(-30.0,0.0,0.0)))
+    move5.add_rotation(self.trf_haste2, LinearInterpolator(gm.vec3(160.0,0.0,0.0), gm.vec3(120.0,0.0,0.0)))
+    move5.add_rotation(self.trf_haste3, LinearInterpolator(gm.vec3(-165.0,0.0,0.0), gm.vec3(-120.0,0.0,0.0)))
+    move5.add_rotation(self.trf_cupula, LinearInterpolator(gm.vec3(60.0,0.0,0.0), gm.vec3(30.0,0.0,0.0)))
+    self.pirouette_anim = Animation([move1,move2,move3,move4,move5])
+
   def stand_up (self) -> bool:
     """Play the stand-down animation in reverse to raise the lamp. No-op
     (False) unless the lamp is "down" and idle."""
@@ -217,6 +264,16 @@ class LuxorEngine (Engine):
       return False
     self.curr_anim = self.jump_forward_anim
     self.reverse = True
+    self.status = "down"   # next status
+    return True
+
+  def pirouette (self) -> bool:
+    """Toca a pirueta. Mesma regra do pulo: so com a luminaria "down" e
+    sem outra animacao rodando; termina em "down"."""
+    if self.curr_anim or self.status != "down":
+      return False
+    self.curr_anim = self.pirouette_anim
+    self.reverse = False
     self.status = "down"   # next status
     return True
 

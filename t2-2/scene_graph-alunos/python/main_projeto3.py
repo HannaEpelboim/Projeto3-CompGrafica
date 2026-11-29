@@ -18,6 +18,7 @@ from scene import *
 from renderer import *
 from cube import *
 from sphere import *
+from luxor.luxor import *
 from skybox import *
 from texcube import *
 from sampler import *
@@ -33,6 +34,10 @@ renderer: Renderer
 camera: Camera3D
 scene: Scene
 root: Node
+motor: LuxorEngine   # anima os Transforms da luminaria
+
+# instante do quadro anterior, para o dt passado a scene.update
+last_t = 0.0
 
 # amostras por pixel do passe principal (MSAA); Renderer e todos os
 # pipelines desse passe precisam usar o mesmo valor
@@ -118,7 +123,7 @@ def shadow_pass () -> None:
   mirror_node.set_pipeline(esp_pipelines[count])
 
 def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
-  global camera, scene, root, sky_node, mirror_node
+  global camera, scene, root, sky_node, mirror_node, motor
   global algorithm, shader_cena, shadow_camera, shadow_fb, lit_root, scene_sm
 
   camera = Camera3D(4.5, 4.0, 7.0)
@@ -126,7 +131,9 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
   arcball = camera.create_arcball()
   arcball.attach(canvas)
 
-  light = PointLight(*LIGHT_POS, space="world")
+  # luz no espaco local do bulbo: (0,0,0) e o centro dele; o no de
+  # referencia e ligado depois que a luminaria existe (set_reference)
+  light = PointLight(0.0, 0.0, 0.0, space="local")
 
   cinza    = PhongMaterial(0.70, 0.70, 0.70)
   amarelo  = PhongMaterial(0.90, 0.65, 0.10)
@@ -152,6 +159,18 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
                                 multisample={"count": count})
   for mat in (cinza, amarelo, vermelho, verde):
     shader.add_material(mat)
+
+  # luminaria: os meshes tem ~70 unidades de altura; o no pai escala para
+  # ~2,4 e apoia no chao. A escala fica fora do trf_all, que o motor anima.
+  # Posicao escolhida para pular para frente/tras (+-3,15 em z) sem bater
+  # na esfera vermelha e sem sair do chao
+  luxor = Luxor(device)
+  for mat in luxor.get_materials():
+    shader.add_material(mat)
+  luminaria = Node(None, make_trf(2.7, 0.0, -0.5, 0.035, 0.035, 0.035),
+                   nodes=[luxor.get_node()])
+  # a posicao da luz passa a seguir a matriz de modelo do bulbo a cada quadro
+  light.set_reference(luxor.get_light_node())
 
 
     # skybox: shader proprio, sem luz, e pipeline proprio sem escrita de profundidade
@@ -232,13 +251,21 @@ def initialize (device: wgpu.GPUDevice, target_format: str) -> None:
 
   # lit_root: tudo que recebe e projeta sombra. O ceu fica de fora
   lit_root = Node(pipelines[SAMPLE_COUNT], apps=[shadow_set],
-                  nodes=[chao, caixa, esfera_vermelha, esfera_verde, mirror_node])
+                  nodes=[chao, caixa, esfera_vermelha, esfera_verde, mirror_node, luminaria])
   scene_sm = Scene(lit_root)
   root = Node(None, nodes=[sky_node, lit_root])
   scene = Scene(root)
+  # a Scene chama motor.update(dt) a cada scene.update(dt)
+  motor = luxor.get_engine()
+  scene.add_engine(motor)
 
 def draw () -> None:
-  global render_ms_sum, render_frames, render_t_last
+  global render_ms_sum, render_frames, render_t_last, last_t
+  # avanca as animacoes pelo tempo real decorrido (fora da medicao de render)
+  t = time.perf_counter()
+  scene.update(t - last_t)
+  last_t = t
+
   target_texture = context.get_current_texture()
 
   # cronometra so o passe: comeca depois da espera pela textura e
@@ -277,12 +304,28 @@ def on_key (event: Any) -> None:
     # reinicia a media para nao misturar medidas de 1x e 4x
     render_ms_sum, render_frames = 0.0, 0
     render_t_last = time.perf_counter()
+  # luminaria: cada metodo ignora a tecla se outra animacao estiver
+  # rodando ou se a pose atual nao permitir (status "up"/"down")
+  elif event["key"] == "a":
+    motor.stand_down()      # abaixar (up -> down)
+  elif event["key"] == "l":
+    motor.stand_up()        # levantar (down -> up)
+  elif event["key"] == "f":
+    motor.jump_forward()    # pular para frente (so em down)
+  elif event["key"] == "t":
+    motor.jump_backward()   # pular para tras (so em down)
+  elif event["key"] == "p":
+    motor.pirouette()       # pirueta: salto girando 360 em Y (so em down)
+  elif event["key"] == "ArrowLeft":
+    motor.turn_head(15.0)   # gira a cupula em Y
+  elif event["key"] == "ArrowRight":
+    motor.turn_head(-15.0)
   elif event["key"] == "s":
     # liga/desliga a sombra (sem sombra a passada 1 nem roda)
     shadows_on = not shadows_on
     apply_pcf()
     reset_timing()
-  elif event["key"] == "p":
+  elif event["key"] == "c":
     # tamanho do filtro PCF: 1x1 -> 3x3 -> 5x5 -> 9x9
     pcf_index = (pcf_index + 1) % len(PCF_RADII)
     apply_pcf()
@@ -294,7 +337,7 @@ def on_key (event: Any) -> None:
 
 
 def main () -> None:
-  global canvas, device, context, renderer
+  global canvas, device, context, renderer, last_t
 
   # $fps e $ms sao substituidos pelo rendercanvas a cada quadro (analise de desempenho)
   canvas = RenderCanvas(size=(800, 600), title="Projeto 3 - $fps fps ($ms ms)",
@@ -309,6 +352,8 @@ def main () -> None:
                       sample_count=SAMPLE_COUNT)
 
   initialize(device, target_format)
+  # depois do carregamento dos meshes, para o primeiro dt nao ser enorme
+  last_t = time.perf_counter()
 
   canvas.add_event_handler(on_key, "key_down")
   canvas.request_draw(draw)

@@ -16,15 +16,15 @@ class Luxor:
     """Load meshes/materials, build the Node hierarchy (self.node the
     root, self.light_node the bulb), and construct the matching
     LuxorEngine."""
-    base_a = Mesh(device, "../../meshes/luxor/base_a.msh")
-    base_b = Mesh(device, "../../meshes/luxor/base_b.msh")
-    haste1 = Mesh(device, "../../meshes/luxor/haste1.msh")
-    haste2 = Mesh(device, "../../meshes/luxor/haste2.msh")
-    haste3_a = Mesh(device, "../../meshes/luxor/haste3_a.msh")
-    haste3_b = Mesh(device, "../../meshes/luxor/haste3_b.msh")
-    cupula_a = Mesh(device, "../../meshes/luxor/cupula_a.msh")
-    cupula_b = Mesh(device, "../../meshes/luxor/cupula_b.msh")
-    lampada = Mesh(device, "../../meshes/luxor/lampada.msh")
+    base_a = Mesh(device, "../meshes/luxor/base_a.msh")
+    base_b = Mesh(device, "../meshes/luxor/base_b.msh")
+    haste1 = Mesh(device, "../meshes/luxor/haste1.msh")
+    haste2 = Mesh(device, "../meshes/luxor/haste2.msh")
+    haste3_a = Mesh(device, "../meshes/luxor/haste3_a.msh")
+    haste3_b = Mesh(device, "../meshes/luxor/haste3_b.msh")
+    cupula_a = Mesh(device, "../meshes/luxor/cupula_a.msh")
+    cupula_b = Mesh(device, "../meshes/luxor/cupula_b.msh")
+    lampada = Mesh(device, "../meshes/luxor/lampada.msh")
     red = PhongMaterial(1.0,0.0,0.0)
     white = PhongMaterial(1.0,1.0,1.0)
     self.materials = [red, white]
